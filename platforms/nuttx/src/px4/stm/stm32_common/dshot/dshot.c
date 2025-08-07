@@ -86,6 +86,13 @@
 #define DSHOT_OUTPUT_BUFFER_SIZE(channel_count) (DMA_ALIGN_UP(sizeof(uint32_t) * CHANNEL_OUTPUT_BUFF_SIZE * channel_count))
 #define DSHOT_CAPTURE_BUFFER_SIZE(channel_count) (DMA_ALIGN_UP(sizeof(uint16_t)* CHANNEL_CAPTURE_BUFF_SIZE * channel_count))
 
+
+typedef struct dshot_telemetry_result_t {
+	unsigned value; // The decoded value, e.g. ERPM, temperature, etc.
+	dshot_extended_telemetry_key_t type; // The type of telemetry data
+} dshot_telemetry_result_t;
+
+
 static void init_timer_config(uint32_t channel_mask);
 static void init_timers_dma_up(void);
 static int32_t init_timer_channels(uint8_t timer_index);
@@ -98,6 +105,9 @@ static void capture_complete_callback(void *arg);
 
 static void process_capture_results(uint8_t timer_index, uint8_t channel_index);
 static unsigned calculate_period(uint8_t timer_index, uint8_t channel_index);
+
+
+static bool decode_telemetry(uint8_t timer_index, uint8_t channel_index, dshot_telemetry_result_t* result);
 
 // Timer configuration struct
 typedef struct timer_config_t {
@@ -126,9 +136,38 @@ static bool     _bidirectional = false;
 static uint8_t  _bidi_timer_index = 0; // TODO: BDSHOT_TIM param to select timer index?
 static uint32_t _dshot_frequency = 0;
 
+typedef struct dshot_channel_data_t {
+	int32_t erpm;
+	bool erpm_ready;
+
+	int32_t temperature;
+	bool temperature_ready;
+
+	int32_t battery_voltage;
+	bool battery_voltage_ready;
+
+	int32_t current;
+	bool current_ready;
+
+	int32_t debug_1;
+	bool debug_1_ready;
+
+	int32_t debug_2;
+	bool debug_2_ready;
+
+	int32_t debug_3;
+	bool debug_3_ready;
+
+	int32_t evt;
+	bool evt_ready;
+} dshot_channel_data_t;
+
+
+static dshot_channel_data_t _telem_channels[MAX_TIMER_IO_CHANNELS] = {};
+
 // eRPM data for channels on the singular timer
-static int32_t _erpms[MAX_TIMER_IO_CHANNELS] = {};
-static bool _erpms_ready[MAX_TIMER_IO_CHANNELS] = {};
+// static int32_t _erpms[MAX_TIMER_IO_CHANNELS] = {};
+// static bool _erpms_ready[MAX_TIMER_IO_CHANNELS] = {};
 
 // hrt callback handle for captcomp post dma processing
 static struct hrt_call _cc_call;
@@ -553,19 +592,19 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 
 	if (period == 0) {
 		// If the parsing failed, set the eRPM to 0
-		_erpms[output_channel] = 0;
+		_telem_channels[output_channel].erpm = 0;
 
 	} else if (period == 65408) {
 		// Special case for zero motion (e.g., stationary motor)
-		_erpms[output_channel] = 0;
+		_telem_channels[output_channel].erpm = 0;
 
 	} else {
 		// Convert the period to eRPM
-		_erpms[output_channel] = (1000000 * 60 / 100 + period / 2) / period;
+		_telem_channels[output_channel].erpm = (1000000 * 60 / 100 + period / 2) / period;
 	}
 
 	// We set it ready anyway, not to hold up other channels when used in round robin.
-	_erpms_ready[output_channel] = true;
+	_telem_channels[output_channel].erpm_ready = true;
 }
 
 /**
@@ -629,7 +668,7 @@ int up_bdshot_num_erpm_ready(void)
 	int num_ready = 0;
 
 	for (unsigned i = 0; i < MAX_TIMER_IO_CHANNELS; ++i) {
-		if (_erpms_ready[i]) {
+		if (_telem_channels[i].erpm_ready) {
 			++num_ready;
 		}
 	}
@@ -644,8 +683,8 @@ int up_bdshot_get_erpm(uint8_t output_channel, int *erpm)
 	bool channel_initialized = timer_configs[timer_index].initialized_channels[timer_channel_index];
 
 	if (channel_initialized) {
-		*erpm = _erpms[output_channel];
-		_erpms_ready[output_channel] = false;
+		*erpm = _telem_channels[output_channel].erpm;
+		_telem_channels[output_channel].erpm_ready = false;
 		return PX4_OK;
 	}
 
@@ -823,6 +862,139 @@ unsigned calculate_period(uint8_t timer_index, uint8_t channel_index)
 
 	++read_ok[channel_index];;
 	return period;
+}
+
+static bool decode_telemetry(uint8_t timer_index, uint8_t channel_index, dshot_telemetry_result_t* result)
+{
+	if (result == NULL) {
+		return false;
+	}
+
+
+	uint32_t value = 0;
+	uint32_t high = 1; // We start off with high
+	unsigned shifted = 0;
+
+	// We can ignore the very first data point as it's the pulse before it starts.
+	unsigned previous = dshot_capture_buffer[channel_index][1];
+
+	// Loop through the capture buffer for the specified channel
+	for (unsigned i = 2; i < CHANNEL_CAPTURE_BUFF_SIZE; ++i) {
+
+		if (dshot_capture_buffer[channel_index][i] == 0) {
+			// Once we get zeros we're through
+			break;
+		}
+
+		// This seemss to work with dshot 150, 300, 600, 1200
+		// The values were found by trial and error to get the quantization just right.
+		const uint32_t bits = (dshot_capture_buffer[channel_index][i] - previous + 5) / 20;
+
+		// Convert GCR encoded pulse train into value
+		for (unsigned bit = 0; bit < bits; ++bit) {
+			value = (value << 1) | high;
+			++shifted;
+		}
+
+		// The next edge toggles.
+		high = !high;
+
+		previous = dshot_capture_buffer[channel_index][i];
+	}
+
+	if (shifted == 0) {
+		// no data yet, or this time
+		++read_fail_zero[channel_index];
+		return false;
+	}
+
+	// We need to make sure we shifted 21 times. We might have missed some low "pulses" at the very end.
+	value <<= (21 - shifted);
+
+	// From GCR to eRPM according to:
+	// https://brushlesswhoop.com/dshot-and-bidirectional-dshot/#erpm-transmission
+	unsigned gcr = (value ^ (value >> 1));
+
+	uint32_t data = 0;
+
+	// 20bits -> 5 mapped -> 4 nibbles
+	for (unsigned i = 0; i < 4; ++i) {
+		uint32_t nibble = nibbles_from_mapped(gcr & 0x1F) << (4 * i);
+
+		if (nibble == 0xFF) {
+			++read_fail_nibble[channel_index];
+			return false;
+		}
+
+		data |= nibble;
+		gcr >>= 5;
+	}
+
+	// Check for CRC errors
+	unsigned crc = data & 0xF;
+
+	unsigned payload = (data & 0xFFF0) >> 4;
+	unsigned calculated_crc = (~(payload ^ (payload >> 4) ^ (payload >> 8))) & 0x0F;
+
+	if (crc != calculated_crc) {
+		++read_fail_crc[channel_index];
+		return false;
+	}
+
+	++read_ok[channel_index];
+
+
+	unsigned mantissa = payload & 0x01FF;
+	// if the msb of the mantissa is zero, then this is an extended telemetry packet
+	bool is_telemetry = (mantissa & 0x0100) == 0;
+	unsigned telemetry_key = payload & 0xE000;
+
+	if(is_telemetry)
+	{
+		result->value = mantissa & 0xff; // extended telemetry value is 8 bits wide
+		if(telemetry_key == DShot_telemetry_ext_key_temperature)
+		{
+			result->type = DShot_telemetry_ext_key_temperature;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_battery_voltage)
+		{
+			result->type = DShot_telemetry_ext_key_battery_voltage;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_current)
+		{
+			result->type = DShot_telemetry_ext_key_current;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_debug_1)
+		{
+			result->type = DShot_telemetry_ext_key_debug_1;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_debug_2)
+		{
+			result->type = DShot_telemetry_ext_key_debug_2;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_debug_3)
+		{
+			result->type = DShot_telemetry_ext_key_debug_3;
+		}
+		else if (telemetry_key == DShot_telemetry_ext_key_evt)
+		{
+			result->type = DShot_telemetry_ext_key_evt;
+		}
+		else
+		{
+			// Unknown telemetry key
+			return false;
+		}
+	}
+
+
+	unsigned shift = (data & 0xE000) >> 13;
+	unsigned period = ((data & 0x1FF0) >> 4) << shift;
+
+	result->type = DShot_telemetry_ext_key_erpm; // Default to eRPM telemetry type
+	result->value = period;
+
+	return true;
 }
 
 #endif

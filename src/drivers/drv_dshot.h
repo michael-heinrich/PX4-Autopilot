@@ -83,6 +83,17 @@ typedef enum {
 	DShot_cmd_MAX_throttle = 2047
 } dshot_command_t;
 
+typedef enum {
+	DShot_telemetry_ext_key_none = 0x0000, // Not extended telemetry, so it is a regular ERPM value
+	DShot_telemetry_ext_key_temperature = 0x0200, // Temperature in degrees Celsius
+	DShot_telemetry_ext_key_battery_voltage = 0x0400, // Battery voltage in 0.25V steps
+	DShot_telemetry_ext_key_current = 0x0600, // Current in 0.5A steps
+	DShot_telemetry_ext_key_debug_1 = 0x0800, // Debug value 1
+	DShot_telemetry_ext_key_debug_2 = 0x0A00, // Debug value 2
+	DShot_telemetry_ext_key_debug_3 = 0x0C00, // Debug value 3
+	DShot_telemetry_ext_key_evt = 0x0E00, // Event value
+} dshot_extended_telemetry_key_t;
+
 
 /**
  * Intialise the Dshot outputs using the specified configuration.
