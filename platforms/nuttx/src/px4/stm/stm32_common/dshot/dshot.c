@@ -659,6 +659,10 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 
 
 
+	// We set it ready anyway, not to hold up other channels when used in round robin.
+	_telem_channels[output_channel].erpm_ready = true;
+
+
 	// If it was not an eRPM value, we are done
 	if (!erpm_value) {
 		// If the telemetry value is not eRPM, we can just return
@@ -682,8 +686,6 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 		read_erpm[channel_index]++;
 	}
 
-	// We set it ready anyway, not to hold up other channels when used in round robin.
-	_telem_channels[output_channel].erpm_ready = true;
 
 
 }

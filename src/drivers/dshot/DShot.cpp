@@ -326,7 +326,7 @@ int DShot::handle_new_bdshot_erpm(void)
 				esc_status.esc[telemetry_index].actuator_function = _actuator_functions[telemetry_index];
 			}
 
-			/*
+
 			int32_t value = 0;
 			if(up_bdshot_get_extended_telemetry(i, DShot_telemetry_ext_key_temperature, &value) == PX4_OK) {
 				esc_status.esc[telemetry_index].esc_temperature = static_cast<float>(value); // temperature is in Celsius
@@ -339,7 +339,7 @@ int DShot::handle_new_bdshot_erpm(void)
 			if(up_bdshot_get_extended_telemetry(i, DShot_telemetry_ext_key_current, &value) == PX4_OK) {
 				esc_status.esc[telemetry_index].esc_current = static_cast<float>(value) * 0.5f; // current is 0.5A per unit
 			}
-			*/
+
 
 			// No support for debug_1, debug_2, debug_3, evt telemetry keys yet
 
