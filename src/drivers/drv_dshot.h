@@ -62,6 +62,8 @@ typedef enum {
 	DShot_cmd_3d_mode_on,
 	DShot_cmd_settings_request, // Currently not implemented
 	DShot_cmd_save_settings,
+	DShot_cmd_dshot_extended_telemetry_on = 13, // AM32 only
+	DShot_cmd_dshot_extended_telemetry_off = 14, // AM32 only
 	DShot_cmd_spin_direction_normal   = 20,
 	DShot_cmd_spin_direction_reversed = 21,
 	DShot_cmd_led0_on,      // BLHeli32 only

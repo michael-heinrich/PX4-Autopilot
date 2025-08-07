@@ -694,6 +694,8 @@ int DShot::custom_command(int argc, char *argv[])
 		{"beep3", DShot_cmd_beacon3, 1},
 		{"beep4", DShot_cmd_beacon4, 1},
 		{"beep5", DShot_cmd_beacon5, 1},
+		{"dse_on", DShot_cmd_dshot_extended_telemetry_on, 10},
+		{"dse_off", DShot_cmd_dshot_extended_telemetry_off, 10}
 	};
 
 	for (unsigned i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
@@ -796,6 +798,10 @@ After saving, the reversed direction will be regarded as the normal one. So to r
 	PRINT_MODULE_USAGE_COMMAND_DESCR("beep4", "Send Beep pattern 4");
 	PRINT_MODULE_USAGE_PARAM_INT('m', -1, 0, 16, "Motor index (1-based, default=all)", true);
 	PRINT_MODULE_USAGE_COMMAND_DESCR("beep5", "Send Beep pattern 5");
+	PRINT_MODULE_USAGE_PARAM_INT('m', -1, 0, 16, "Motor index (1-based, default=all)", true);
+	PRINT_MODULE_USAGE_COMMAND_DESCR("dse_on", "Enable DShot Extended Telemetry (AM32 only)");
+	PRINT_MODULE_USAGE_PARAM_INT('m', -1, 0, 16, "Motor index (1-based, default=all)", true);
+	PRINT_MODULE_USAGE_COMMAND_DESCR("dse_off", "Disable DShot Extended Telemetry (AM32 only)");
 	PRINT_MODULE_USAGE_PARAM_INT('m', -1, 0, 16, "Motor index (1-based, default=all)", true);
 
 	PRINT_MODULE_USAGE_DEFAULT_COMMANDS();
