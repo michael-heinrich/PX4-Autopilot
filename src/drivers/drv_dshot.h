@@ -185,4 +185,22 @@ __EXPORT extern int up_bdshot_get_erpm(uint8_t channel, int *erpm);
 __EXPORT extern int up_bdshot_channel_status(uint8_t channel);
 
 
+/**
+ * Enable or disable extended dshot telemetry parsing for the selected channel.
+ * @param channel	Channel to enable/disable extended telemetry parsing for.
+ * @param enable	Enable or disable extended telemetry parsing.
+ * @return <0 on error, OK on success
+ */
+__EXPORT extern int up_bdshot_enable_extended_telemetry(uint8_t channel, bool enable);
+
+/**
+ * Get the current bidirectional dshot telemetry data for a channel.
+ * @param channel	Dshot channel
+ * @param key		Extended telemetry key to get the value for.
+ * @param value		Pointer to write the value to.
+ * @return <0 on error, OK on success
+ */
+__EXPORT extern int up_bdshot_get_extended_telemetry(uint8_t channel, dshot_extended_telemetry_key_t key, int32_t *value);
+
+
 __END_DECLS

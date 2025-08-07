@@ -86,6 +86,7 @@
 #define DSHOT_OUTPUT_BUFFER_SIZE(channel_count) (DMA_ALIGN_UP(sizeof(uint32_t) * CHANNEL_OUTPUT_BUFF_SIZE * channel_count))
 #define DSHOT_CAPTURE_BUFFER_SIZE(channel_count) (DMA_ALIGN_UP(sizeof(uint16_t)* CHANNEL_CAPTURE_BUFF_SIZE * channel_count))
 
+#define DSHOT_ALWAYS_EXPECT_EXTENDED_TEL 1
 
 typedef struct dshot_telemetry_result_t {
 	unsigned value; // The decoded value, e.g. ERPM, temperature, etc.
@@ -137,6 +138,8 @@ static uint8_t  _bidi_timer_index = 0; // TODO: BDSHOT_TIM param to select timer
 static uint32_t _dshot_frequency = 0;
 
 typedef struct dshot_channel_data_t {
+	bool extended_telemetry_enabled; // Extended telemetry enabled for this channel
+
 	int32_t erpm;
 	bool erpm_ready;
 
@@ -174,9 +177,12 @@ static struct hrt_call _cc_call;
 
 // decoding status for each channel
 static uint32_t read_ok[MAX_NUM_CHANNELS_PER_TIMER] = {};
+static uint32_t read_erpm[MAX_NUM_CHANNELS_PER_TIMER] = {};
+static uint32_t read_ext_tel[MAX_NUM_CHANNELS_PER_TIMER] = {};
 static uint32_t read_fail_nibble[MAX_NUM_CHANNELS_PER_TIMER] = {};
 static uint32_t read_fail_crc[MAX_NUM_CHANNELS_PER_TIMER] = {};
 static uint32_t read_fail_zero[MAX_NUM_CHANNELS_PER_TIMER] = {};
+static uint32_t read_fail_ext[MAX_NUM_CHANNELS_PER_TIMER] = {};
 
 static perf_counter_t hrt_callback_perf = NULL;
 
@@ -305,6 +311,12 @@ static int32_t init_timer_channels(uint8_t timer_index)
 
 			if (timer_configs[timer_index].bidirectional) {
 				PX4_DEBUG("DShot initialized OutputChannel %u (bidirectional)", output_channel);
+
+				if(DSHOT_ALWAYS_EXPECT_EXTENDED_TEL)
+				{
+					// Enable extended telemetry by default for bidirectional DShot
+					_telem_channels[output_channel].extended_telemetry_enabled = true;
+				}
 
 			} else {
 				PX4_DEBUG("DShot initialized OutputChannel %u", output_channel);
@@ -585,10 +597,75 @@ static void capture_complete_callback(void *arg)
 
 void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 {
-	const unsigned period = calculate_period(timer_index, channel_index);
-
 	uint8_t output_channel = output_channel_from_timer_channel(timer_index, channel_index);
 
+	// if the channel has extended telemetry enabled, use the extended telemetry decoding
+	bool extended_telemetry_enabled = _telem_channels[output_channel].extended_telemetry_enabled;
+
+	bool erpm_value = false;
+	unsigned decoded_value = 0;
+
+	if (extended_telemetry_enabled) {
+		dshot_telemetry_result_t telemetry_result = {0};
+
+		// Decode the telemetry data
+		if (decode_telemetry(timer_index, channel_index, &telemetry_result)) {
+			decoded_value = telemetry_result.value;
+
+			switch (telemetry_result.type) {
+			case DShot_telemetry_ext_key_none: // No extended telemetry means ERPM
+				erpm_value = true;
+				break;
+			case DShot_telemetry_ext_key_temperature:
+				_telem_channels[output_channel].temperature_ready = true;
+				_telem_channels[output_channel].temperature = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_battery_voltage:
+				_telem_channels[output_channel].battery_voltage_ready = true;
+				_telem_channels[output_channel].battery_voltage = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_current:
+				_telem_channels[output_channel].current_ready = true;
+				_telem_channels[output_channel].current = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_debug_1:
+				_telem_channels[output_channel].debug_1_ready = true;
+				_telem_channels[output_channel].debug_1 = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_debug_2:
+				_telem_channels[output_channel].debug_2_ready = true;
+				_telem_channels[output_channel].debug_2 = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_debug_3:
+				_telem_channels[output_channel].debug_3_ready = true;
+				_telem_channels[output_channel].debug_3 = telemetry_result.value;
+				break;
+			case DShot_telemetry_ext_key_evt:
+				_telem_channels[output_channel].evt_ready = true;
+				_telem_channels[output_channel].evt = telemetry_result.value;
+				break;
+
+			default:
+				break;
+			}
+		}
+		else {
+		}
+	}
+	else{
+		erpm_value = true; // always expect eRPM value if extended telemetry is not enabled
+		decoded_value = calculate_period(timer_index, channel_index);
+	}
+
+
+
+	// If it was not an eRPM value, we are done
+	if (!erpm_value) {
+		// If the telemetry value is not eRPM, we can just return
+		return;
+	}
+
+	const unsigned period = decoded_value;
 
 	if (period == 0) {
 		// If the parsing failed, set the eRPM to 0
@@ -597,14 +674,18 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 	} else if (period == 65408) {
 		// Special case for zero motion (e.g., stationary motor)
 		_telem_channels[output_channel].erpm = 0;
+		read_erpm[channel_index]++;
 
 	} else {
 		// Convert the period to eRPM
 		_telem_channels[output_channel].erpm = (1000000 * 60 / 100 + period / 2) / period;
+		read_erpm[channel_index]++;
 	}
 
 	// We set it ready anyway, not to hold up other channels when used in round robin.
 	_telem_channels[output_channel].erpm_ready = true;
+
+
 }
 
 /**
@@ -720,14 +801,115 @@ void up_bdshot_status(void)
 		bool channel_initialized = timer_configs[timer_index].initialized_channels[timer_channel_index];
 
 		if (channel_initialized) {
-			PX4_INFO("Timer %u, Channel %u: read %lu, failed nibble %lu, failed CRC %lu, invalid/zero %lu",
+			PX4_INFO("tmr %u, ch %u: read %lu, erpm %lu, #tel %lu, failed nibble %lu, failed CRC %lu, invalid/zero %lu, #fe %lu",
 				 timer_index, timer_channel_index,
 				 read_ok[timer_channel_index],
+				 read_erpm[timer_channel_index],
+				 read_ext_tel[timer_channel_index],
 				 read_fail_nibble[timer_channel_index],
 				 read_fail_crc[timer_channel_index],
-				 read_fail_zero[timer_channel_index]);
+				 read_fail_zero[timer_channel_index],
+				 read_fail_ext[timer_channel_index]);
 		}
 	}
+}
+
+int up_bdshot_enable_extended_telemetry(uint8_t channel, bool enable)
+{
+	// check if the channel is valid
+	if (channel >= MAX_TIMER_IO_CHANNELS) {
+		return PX4_ERROR;
+	}
+
+	// check if the channel is initialized
+	if(!up_bdshot_channel_status(channel)) {
+		return PX4_ERROR;
+	}
+
+	// Set the extended telemetry enabled flag for the channel
+	_telem_channels[channel].extended_telemetry_enabled = enable;
+
+	return PX4_OK;
+}
+
+int up_bdshot_get_extended_telemetry(uint8_t channel, dshot_extended_telemetry_key_t key, int32_t *value)
+{
+	// check if the value pointer is valid
+	if (value == NULL) {
+		return PX4_ERROR;
+	}
+
+	// check if the channel is valid
+	if (channel >= MAX_TIMER_IO_CHANNELS) {
+		return PX4_ERROR;
+	}
+
+	// check if the channel is initialized
+	if(!up_bdshot_channel_status(channel)) {
+		return PX4_ERROR;
+	}
+
+	dshot_channel_data_t *channel_data = &_telem_channels[channel];
+
+	switch (key) {
+	case DShot_telemetry_ext_key_none:
+		*value = channel_data->erpm;
+		break;
+
+	case DShot_telemetry_ext_key_temperature:
+		if (!channel_data->temperature_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->temperature;
+		break;
+
+	case DShot_telemetry_ext_key_battery_voltage:
+		if (!channel_data->battery_voltage_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->battery_voltage;
+		break;
+
+	case DShot_telemetry_ext_key_current:
+		if (!channel_data->current_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->current;
+		break;
+
+	case DShot_telemetry_ext_key_debug_1:
+		if (!channel_data->debug_1_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->debug_1;
+		break;
+
+	case DShot_telemetry_ext_key_debug_2:
+		if (!channel_data->debug_2_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->debug_2;
+		break;
+
+	case DShot_telemetry_ext_key_debug_3:
+		if (!channel_data->debug_3_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->debug_3;
+		break;
+
+	case DShot_telemetry_ext_key_evt:
+		if (!channel_data->evt_ready) {
+			return PX4_ERROR;
+		}
+		*value = channel_data->evt;
+		break;
+
+	default:
+	    return PX4_ERROR; // Unknown telemetry key
+	}
+
+	return PX4_OK;
 }
 
 uint8_t nibbles_from_mapped(uint8_t mapped)
@@ -947,7 +1129,7 @@ static bool decode_telemetry(uint8_t timer_index, uint8_t channel_index, dshot_t
 	unsigned mantissa = payload & 0x01FF;
 	// if the msb of the mantissa is zero, then this is an extended telemetry packet
 	bool is_telemetry = (mantissa & 0x0100) == 0;
-	unsigned telemetry_key = payload & 0xE000;
+	unsigned telemetry_key = payload & 0x0E00;
 
 	if(is_telemetry)
 	{
@@ -983,15 +1165,20 @@ static bool decode_telemetry(uint8_t timer_index, uint8_t channel_index, dshot_t
 		else
 		{
 			// Unknown telemetry key
+			read_fail_ext[channel_index]++;
 			return false;
 		}
+
+		read_ext_tel[channel_index]++;
+
+		return true;
 	}
 
 
 	unsigned shift = (data & 0xE000) >> 13;
 	unsigned period = ((data & 0x1FF0) >> 4) << shift;
 
-	result->type = DShot_telemetry_ext_key_erpm; // Default to eRPM telemetry type
+	result->type = DShot_telemetry_ext_key_none; // Default to eRPM telemetry type
 	result->value = period;
 
 	return true;

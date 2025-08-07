@@ -569,3 +569,13 @@ int up_dshot_arm(bool armed)
 {
 	return io_timer_set_enable(armed, IOTimerChanMode_Dshot, IO_TIMER_ALL_MODES_CHANNELS);
 }
+
+int up_bdshot_enable_extended_telemetry(uint8_t channel, bool enable)
+{
+	return PX4_ERROR; // Not supported in this implementation
+}
+
+int up_bdshot_get_extended_telemetry(uint8_t channel, dshot_extended_telemetry_key_t key, int32_t *value)
+{
+	return PX4_ERROR; // Not supported in this implementation
+}
