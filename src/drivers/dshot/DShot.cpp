@@ -331,15 +331,29 @@ int DShot::handle_new_bdshot_erpm(void)
 			if(up_bdshot_get_extended_telemetry(i, DShot_telemetry_ext_key_temperature, &value) == PX4_OK) {
 				esc_status.esc[telemetry_index].esc_temperature = static_cast<float>(value); // temperature is in Celsius
 			}
+			else
+			{
+				esc_status.esc[telemetry_index].esc_temperature = NAN; // No telemetry data available
+			}
 			value = 0;
 			if(up_bdshot_get_extended_telemetry(i, DShot_telemetry_ext_key_battery_voltage, &value) == PX4_OK) {
 				esc_status.esc[telemetry_index].esc_voltage = static_cast<float>(value) * 0.25f; // voltage is 0.25V per unit
+			}
+			else
+			{
+				esc_status.esc[telemetry_index].esc_voltage = NAN; // No telemetry data available
 			}
 			value = 0;
 			if(up_bdshot_get_extended_telemetry(i, DShot_telemetry_ext_key_current, &value) == PX4_OK) {
 				esc_status.esc[telemetry_index].esc_current = static_cast<float>(value) * 0.5f; // current is 0.5A per unit
 			}
+			else
+			{
+				esc_status.esc[telemetry_index].esc_current = NAN; // No telemetry data available
+			}
 
+			// esc_status.esc[telemetry_index].esc_current = 0.5; // These values show up exactly like this in QGroundControl, so it works
+			// esc_status.esc[telemetry_index].esc_voltage = 0.25; // These values show up exactly like this in QGroundControl, so it works
 
 			// No support for debug_1, debug_2, debug_3, evt telemetry keys yet
 

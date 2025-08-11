@@ -144,12 +144,15 @@ typedef struct dshot_channel_data_t {
 	bool erpm_ready;
 
 	int32_t temperature;
+	uint32_t temperature_count;
 	bool temperature_ready;
 
 	int32_t battery_voltage;
+	uint32_t battery_voltage_count;
 	bool battery_voltage_ready;
 
 	int32_t current;
+	uint32_t current_count;
 	bool current_ready;
 
 	int32_t debug_1;
@@ -619,14 +622,17 @@ void process_capture_results(uint8_t timer_index, uint8_t channel_index)
 			case DShot_telemetry_ext_key_temperature:
 				_telem_channels[output_channel].temperature_ready = true;
 				_telem_channels[output_channel].temperature = telemetry_result.value;
+				_telem_channels[output_channel].temperature_count++;
 				break;
 			case DShot_telemetry_ext_key_battery_voltage:
 				_telem_channels[output_channel].battery_voltage_ready = true;
 				_telem_channels[output_channel].battery_voltage = telemetry_result.value;
+				_telem_channels[output_channel].battery_voltage_count++;
 				break;
 			case DShot_telemetry_ext_key_current:
 				_telem_channels[output_channel].current_ready = true;
 				_telem_channels[output_channel].current = telemetry_result.value;
+				_telem_channels[output_channel].current_count++;
 				break;
 			case DShot_telemetry_ext_key_debug_1:
 				_telem_channels[output_channel].debug_1_ready = true;
@@ -801,6 +807,7 @@ void up_bdshot_status(void)
 
 	for (uint8_t timer_channel_index = 0; timer_channel_index < MAX_NUM_CHANNELS_PER_TIMER; timer_channel_index++) {
 		bool channel_initialized = timer_configs[timer_index].initialized_channels[timer_channel_index];
+		uint8_t output_channel = output_channel_from_timer_channel(timer_index, timer_channel_index);
 
 		if (channel_initialized) {
 			PX4_INFO("tmr %u, ch %u: read %lu, erpm %lu, #tel %lu, failed nibble %lu, failed CRC %lu, invalid/zero %lu, #fe %lu",
@@ -812,6 +819,18 @@ void up_bdshot_status(void)
 				 read_fail_crc[timer_channel_index],
 				 read_fail_zero[timer_channel_index],
 				 read_fail_ext[timer_channel_index]);
+
+			int32_t last_temp_raw = _telem_channels[output_channel].temperature_ready ? _telem_channels[output_channel].temperature : -1;
+			int32_t last_battery_voltage_raw = _telem_channels[output_channel].battery_voltage_ready ? _telem_channels[output_channel].battery_voltage : -1;
+			int32_t last_current_raw = _telem_channels[output_channel].current_ready ? _telem_channels[output_channel].current : -1;
+
+			int temperature_count = _telem_channels[output_channel].temperature_count;
+			int battery_voltage_count = _telem_channels[output_channel].battery_voltage_count;
+			int current_count = _telem_channels[output_channel].current_count;
+
+			PX4_INFO("tmp_raw %d (%d), bat_raw %d (%d), curr_raw %d (%d)",
+				  (int)last_temp_raw, temperature_count, (int)last_battery_voltage_raw, battery_voltage_count, (int)last_current_raw, current_count);
+
 		}
 	}
 }
